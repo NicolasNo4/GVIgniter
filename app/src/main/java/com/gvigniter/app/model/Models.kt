@@ -58,6 +58,7 @@ data class ProxyNode(
     val rawUri: String = "",
     val isPrivate: Boolean = false,
     val viaBootstrap: Boolean = false,
+    val bootstrapUri: String = "",
     val sourceTag: String = "cloud",
     val latencyMs: Long = -1L
 ) {
@@ -139,4 +140,14 @@ data class AppSettings(
     val workerUuid: String = "9f8b7c6d-5e4a-4f3b-8c2d-1a0e9b8c7d6e",
     val customSubUrl: String = "",
     val autoReturnToApp: Boolean = true
+)
+
+data class AppUpdateInfo(
+    val latestVersion: String,
+    val releaseTitle: String,
+    val releaseNotes: String,
+    val downloadUrl: String,
+    val mirrorDownloadUrl: String,
+    val releasePageUrl: String,
+    val isUpdateAvailable: Boolean
 )

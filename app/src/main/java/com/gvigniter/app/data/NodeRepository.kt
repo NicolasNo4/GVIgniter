@@ -8,6 +8,7 @@ import android.util.Base64
 import com.gvigniter.app.core.XrayConfigBuilder
 import com.gvigniter.app.core.XrayEngine
 import com.gvigniter.app.model.AppSettings
+import com.gvigniter.app.model.AppUpdateInfo
 import com.gvigniter.app.model.ExitIpInfo
 import com.gvigniter.app.model.NodeProtocol
 import com.gvigniter.app.model.ProxyNode
@@ -42,8 +43,8 @@ class NodeRepository(context: Context) {
     private var preferredCdnHost: String? = null
 
     private val directHttpClient = OkHttpClient.Builder()
-        .connectTimeout(3500, TimeUnit.MILLISECONDS)
-        .readTimeout(7500, TimeUnit.MILLISECONDS)
+        .connectTimeout(4500, TimeUnit.MILLISECONDS)
+        .readTimeout(9000, TimeUnit.MILLISECONDS)
         .proxy(Proxy.NO_PROXY)
         .dns(Ipv4FirstDns)
         .build()
@@ -67,86 +68,82 @@ class NodeRepository(context: Context) {
         val cdnOrder: List<String>
     ) {
         CHINA_MOBILE(
-            displayName = "中国移动 5G/4G（HY2+VLESS 深挖模式）",
+            displayName = "中国移动 5G/4G（HY2+REALITY 深挖模式）",
+            tcpTimeoutMs = 2300,
+            quicTimeoutMs = 2500L,
+            xrayTimeoutMs = 8200L,
+            hy2PoolCap = 48,
+            vlessPoolCap = 96,
+            wave1Hy2 = 14,
+            wave1Vless = 16,
+            wave2Rescue = 28,
+            cdnOrder = listOf(
+                "https://testingcf.jsdelivr.net/gh",
+                "https://gcore.jsdelivr.net/gh",
+                "https://fastly.jsdelivr.net/gh",
+                "https://cdn.jsdelivr.net/gh",
+                "https://cdn.jsdmirror.com/gh"
+            )
+        ),
+        CHINA_UNICOM(
+            displayName = "中国联通 5G/4G（AS4837 HY2+REALITY 调优）",
             tcpTimeoutMs = 2100,
             quicTimeoutMs = 2400L,
             xrayTimeoutMs = 7800L,
             hy2PoolCap = 48,
-            vlessPoolCap = 96,
-            wave1Hy2 = 12,
-            wave1Vless = 14,
+            vlessPoolCap = 90,
+            wave1Hy2 = 14,
+            wave1Vless = 16,
             wave2Rescue = 28,
             cdnOrder = listOf(
-                "https://testingcf.jsdelivr.net/gh",
-                "https://cdn.jsdmirror.com/gh",
-                "https://gcore.jsdelivr.net/gh",
                 "https://fastly.jsdelivr.net/gh",
-                "https://jsd.onmicrosoft.cn/gh",
-                "https://cdn.jsdelivr.net/gh"
-            )
-        ),
-        CHINA_UNICOM(
-            displayName = "中国联通 5G/4G（AS4837 HY2+VLESS 调优）",
-            tcpTimeoutMs = 2000,
-            quicTimeoutMs = 2200L,
-            xrayTimeoutMs = 7500L,
-            hy2PoolCap = 48,
-            vlessPoolCap = 90,
-            wave1Hy2 = 12,
-            wave1Vless = 14,
-            wave2Rescue = 26,
-            cdnOrder = listOf(
-                "https://fastly.jsdelivr.net/gh",
-                "https://cdn.jsdmirror.com/gh",
                 "https://testingcf.jsdelivr.net/gh",
                 "https://gcore.jsdelivr.net/gh",
-                "https://jsd.onmicrosoft.cn/gh",
-                "https://cdn.jsdelivr.net/gh"
+                "https://cdn.jsdelivr.net/gh",
+                "https://cdn.jsdmirror.com/gh"
             )
         ),
         CHINA_TELECOM(
-            displayName = "中国电信 5G/4G（163 HY2+VLESS 抗拥塞）",
-            tcpTimeoutMs = 2400,
-            quicTimeoutMs = 2600L,
-            xrayTimeoutMs = 8500L,
+            displayName = "中国电信 5G/4G（163 抗阻断自举模式）",
+            tcpTimeoutMs = 2600,
+            quicTimeoutMs = 2800L,
+            xrayTimeoutMs = 9000L,
             hy2PoolCap = 48,
             vlessPoolCap = 96,
-            wave1Hy2 = 12,
-            wave1Vless = 14,
-            wave2Rescue = 28,
+            wave1Hy2 = 14,
+            wave1Vless = 16,
+            wave2Rescue = 30,
             cdnOrder = listOf(
-                "https://cdn.jsdmirror.com/gh",
-                "https://jsd.onmicrosoft.cn/gh",
                 "https://testingcf.jsdelivr.net/gh",
                 "https://gcore.jsdelivr.net/gh",
                 "https://fastly.jsdelivr.net/gh",
-                "https://cdn.jsdelivr.net/gh"
+                "https://cdn.jsdelivr.net/gh",
+                "https://cdn.jsdmirror.com/gh"
             )
         ),
         CELLULAR_OTHER(
-            displayName = "移动数据 5G/4G（HY2+VLESS 优先模式）",
-            tcpTimeoutMs = 2000,
-            quicTimeoutMs = 2200L,
-            xrayTimeoutMs = 7500L,
+            displayName = "移动数据 5G/4G（HY2+REALITY 优先模式）",
+            tcpTimeoutMs = 2300,
+            quicTimeoutMs = 2500L,
+            xrayTimeoutMs = 8200L,
             hy2PoolCap = 48,
             vlessPoolCap = 90,
-            wave1Hy2 = 12,
-            wave1Vless = 14,
-            wave2Rescue = 26,
+            wave1Hy2 = 14,
+            wave1Vless = 16,
+            wave2Rescue = 28,
             cdnOrder = listOf(
-                "https://cdn.jsdmirror.com/gh",
                 "https://testingcf.jsdelivr.net/gh",
-                "https://fastly.jsdelivr.net/gh",
                 "https://gcore.jsdelivr.net/gh",
-                "https://jsd.onmicrosoft.cn/gh",
-                "https://cdn.jsdelivr.net/gh"
+                "https://fastly.jsdelivr.net/gh",
+                "https://cdn.jsdelivr.net/gh",
+                "https://cdn.jsdmirror.com/gh"
             )
         ),
         WIFI(
             displayName = "Wi-Fi 网络（HY2+VLESS 极速双波次）",
-            tcpTimeoutMs = 1400,
-            quicTimeoutMs = 1900L,
-            xrayTimeoutMs = 5200L,
+            tcpTimeoutMs = 1500,
+            quicTimeoutMs = 2000L,
+            xrayTimeoutMs = 5500L,
             hy2PoolCap = 48,
             vlessPoolCap = 72,
             wave1Hy2 = 12,
@@ -155,10 +152,9 @@ class NodeRepository(context: Context) {
             cdnOrder = listOf(
                 "https://testingcf.jsdelivr.net/gh",
                 "https://fastly.jsdelivr.net/gh",
-                "https://cdn.jsdmirror.com/gh",
                 "https://gcore.jsdelivr.net/gh",
-                "https://jsd.onmicrosoft.cn/gh",
-                "https://cdn.jsdelivr.net/gh"
+                "https://cdn.jsdelivr.net/gh",
+                "https://cdn.jsdmirror.com/gh"
             )
         )
     }
@@ -213,8 +209,8 @@ class NodeRepository(context: Context) {
             }
         }
 
-        // Fallback: Try at most 3 CDN mirrors (fast-fail on HTTP 404 so missing shards don't waste 30s!)
-        for (cdn in orderedCdnHosts().take(3)) {
+        // Fallback: Try fast jsDelivr mirrors first (fast-fail on HTTP 404), then gh-proxy.com
+        for (cdn in orderedCdnHosts().take(4)) {
             val (code, body) = httpGetCodeAndText("$cdn/$repoSubPath")
             if (code == 404) return null
             if (!body.isNullOrBlank() && !body.startsWith("Couldn't find") && !body.startsWith("Package size exceeded")) {
@@ -275,6 +271,7 @@ class NodeRepository(context: Context) {
         // Cloudflare Worker proxy/VLESS relays are flagged as network abuse by CF Trust & Safety
         // (error 1101 / suspension). Default to empty so the app stays 100% independent of CF Workers
         // and relies on direct multi-CDN 6-region live pools + user's optional subscription / private nodes.
+        const val GITHUB_REPO = "NicolasNo4/GVIgniter"
         const val DEFAULT_WORKER_DOMAIN = ""
         const val DEFAULT_BOOTSTRAP_NODE_URI = ""
         private val FLAGGED_WORKER_DOMAINS: Set<String> = emptySet()
@@ -405,7 +402,11 @@ class NodeRepository(context: Context) {
     }
 
     fun saveCachedPoolNodes(region: RegionCode, nodes: List<ProxyNode>) {
-        val uris = nodes.filter { !it.isPrivate && it.rawUri.isNotBlank() }
+        // Persist direct nodes (and user-bootstrap nodes without ephemeral auto-bootstrap URI);
+        // ephemeral auto-bootstrap nodes are kept live in memory for the session and refreshed on next launch.
+        val uris = nodes.filter { n ->
+            !n.isPrivate && n.rawUri.isNotBlank() && (!n.viaBootstrap || n.bootstrapUri.isBlank())
+        }
             .take(12)
             .joinToString("\n") { "${it.latencyMs}|${if (it.viaBootstrap) "P" else "D"}|${it.rawUri}" }
         prefs.edit().putString("cached_pool_${region.code}", uris).apply()
@@ -589,7 +590,7 @@ class NodeRepository(context: Context) {
         return out
     }
 
-    // Real-device tuned order: HY2 first, then VMess / Trojan / VLESS.
+    // Bootstrap-chained order: HY2 first, then VMess / Trojan / VLESS.
     private fun protocolPriorityRank(n: ProxyNode): Int = when {
         n.protocol == NodeProtocol.HYSTERIA2 -> 0
         n.protocol == NodeProtocol.VMESS -> 1
@@ -597,6 +598,19 @@ class NodeRepository(context: Context) {
         n.protocol == NodeProtocol.VLESS && n.reality -> 3
         n.protocol == NodeProtocol.VLESS && n.tls -> 4
         n.protocol == NodeProtocol.VLESS -> 5
+        else -> 9
+    }
+
+    // Direct domestic 5G (no bootstrap): strongly prefer anti-DPI protocols (HY2, VLESS REALITY,
+    // Trojan TLS, VMess+TLS) over plain non-TLS port-80 VMess which China Telecom 163 immediately RSTs!
+    private fun directChinaPriorityRank(n: ProxyNode): Int = when {
+        n.protocol == NodeProtocol.HYSTERIA2 -> 0
+        n.protocol == NodeProtocol.VLESS && n.reality -> 1
+        n.protocol == NodeProtocol.TROJAN -> 2
+        n.protocol == NodeProtocol.VMESS && n.tls -> 3
+        n.protocol == NodeProtocol.VLESS && n.tls -> 4
+        n.protocol == NodeProtocol.VMESS -> 6
+        n.protocol == NodeProtocol.VLESS -> 7
         else -> 9
     }
 
@@ -757,8 +771,9 @@ class NodeRepository(context: Context) {
 
         val tcpEncryptedPool = enforceDiversity(
             nonPriority.filter { it.protocol != NodeProtocol.HYSTERIA2 }
-                .sortedWith(compareBy<ProxyNode> { protocolPriorityRank(it) }
-                    .thenBy { if (it.sourceTag == "china-curated") 0 else 1 }),
+                .sortedWith(compareBy<ProxyNode> {
+                    if (useBootstrapChain) protocolPriorityRank(it) else directChinaPriorityRank(it)
+                }.thenBy { if (it.sourceTag == "china-curated") 0 else 1 }),
             maxPerSni = 2
         ).take(if (useBootstrapChain) 48 else profile.vlessPoolCap)
 
@@ -814,7 +829,8 @@ class NodeRepository(context: Context) {
             .distinctBy { "${it.protocol}-${it.host.lowercase()}:${it.port}-${it.wsPath}" }
             .take(totalWave1Budget + priority.size.coerceAtMost(4))
 
-        val chainedXrayTimeout = 4500L
+        val isAutoBoot = bootstrapNode != null && bootstrapNode.sourceTag == "auto-bootstrap"
+        val chainedXrayTimeout = if (isCellularNetwork()) 5800L else 4500L
         val measuredWave1 = coroutineScope {
             wave1.map { node ->
                 async {
@@ -825,7 +841,11 @@ class NodeRepository(context: Context) {
                             timeoutMs = if (chainHop != null) chainedXrayTimeout else xrayTimeoutMs,
                             bootstrapNode = chainHop
                         )
-                        prepared.copy(latencyMs = ms, viaBootstrap = (chainHop != null))
+                        prepared.copy(
+                            latencyMs = ms,
+                            viaBootstrap = (chainHop != null),
+                            bootstrapUri = if (chainHop != null && isAutoBoot) chainHop.rawUri else ""
+                        )
                     }
                 }
             }.awaitAll()
@@ -835,7 +855,7 @@ class NodeRepository(context: Context) {
         val remainingHy2 = quicAliveHy2.drop(hy2Take)
         val remainingTcp = tcpAliveNodes.drop(tcpTake)
         val remainingPool = (remainingHy2 + remainingTcp)
-        val wave2Cap = if (useBootstrapChain) 12 else profile.wave2Rescue
+        val wave2Cap = if (useBootstrapChain) 14 else profile.wave2Rescue
         val measured = if (measuredWave1.count { it.isAlive } < 2 && remainingPool.isNotEmpty()) {
             val wave2Candidates = remainingPool.take(wave2Cap)
             val measuredWave2 = coroutineScope {
@@ -848,7 +868,11 @@ class NodeRepository(context: Context) {
                                 timeoutMs = if (chainHop != null) chainedXrayTimeout else xrayTimeoutMs,
                                 bootstrapNode = chainHop
                             )
-                            prepared.copy(latencyMs = ms, viaBootstrap = (chainHop != null))
+                            prepared.copy(
+                                latencyMs = ms,
+                                viaBootstrap = (chainHop != null),
+                                bootstrapUri = if (chainHop != null && isAutoBoot) chainHop.rawUri else ""
+                            )
                         }
                     }
                 }.awaitAll()
@@ -1058,4 +1082,114 @@ class NodeRepository(context: Context) {
     }
 
     private fun httpGetText(url: String): String? = httpGetCodeAndText(url).second
+
+    /**
+     * Checks latest GitHub Release for NicolasNo4/GVIgniter.
+     * Supports 3 resilient paths so it works reliably on both overseas Wi-Fi and domestic 5G:
+     * 1) Active Bootstrap proxy -> GitHub Releases API
+     * 2) Direct GitHub Releases API
+     * 3) Fast domestic jsDelivr CDN fallback reading app/build.gradle.kts versionName
+     */
+    suspend fun checkAppUpdate(
+        currentVersionName: String,
+        isRootEdition: Boolean
+    ): Result<AppUpdateInfo> = withContext(Dispatchers.IO) {
+        val currentClean = normalizeSemver(currentVersionName)
+        val flavorSuffix = if (isRootEdition) "root" else "shizuku"
+        val apiUrl = "https://api.github.com/repos/$GITHUB_REPO/releases/latest"
+
+        fun fetchApiJson(client: OkHttpClient): String? = runCatching {
+            val req = Request.Builder()
+                .url(apiUrl)
+                .header("Accept", "application/vnd.github+json")
+                .header("User-Agent", "GVIgniter/$currentClean")
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) resp.body?.string() else null
+            }
+        }.getOrNull()
+
+        val jsonText = (if (XrayEngine.isBootstrapRunning()) fetchApiJson(bootstrapHttpClient) else null)
+            ?: fetchApiJson(directHttpClient)
+
+        if (!jsonText.isNullOrBlank()) {
+            val parsed = runCatching {
+                val obj = JSONObject(jsonText)
+                val tag = obj.optString("tag_name").trim()
+                val latestClean = normalizeSemver(tag)
+                if (latestClean.isBlank()) error("empty tag")
+                val title = obj.optString("name").ifBlank { "GV 点火器 v$latestClean" }
+                val body = obj.optString("body").trim()
+                val htmlUrl = obj.optString("html_url")
+                    .ifBlank { "https://github.com/$GITHUB_REPO/releases/tag/v$latestClean" }
+                var matchedDownloadUrl = ""
+                val assets = obj.optJSONArray("assets")
+                if (assets != null) {
+                    for (i in 0 until assets.length()) {
+                        val a = assets.optJSONObject(i) ?: continue
+                        val name = a.optString("name").lowercase()
+                        if (name.endsWith(".apk") && name.contains(flavorSuffix)) {
+                            matchedDownloadUrl = a.optString("browser_download_url")
+                            break
+                        }
+                    }
+                }
+                if (matchedDownloadUrl.isBlank()) {
+                    matchedDownloadUrl =
+                        "https://github.com/$GITHUB_REPO/releases/download/v$latestClean/GVIgniter-v$latestClean-$flavorSuffix.apk"
+                }
+                AppUpdateInfo(
+                    latestVersion = latestClean,
+                    releaseTitle = title,
+                    releaseNotes = body.take(600),
+                    downloadUrl = matchedDownloadUrl,
+                    mirrorDownloadUrl = "https://gh-proxy.com/$matchedDownloadUrl",
+                    releasePageUrl = htmlUrl,
+                    isUpdateAvailable = isNewerSemver(latestClean, currentClean)
+                )
+            }.getOrNull()
+            if (parsed != null) return@withContext Result.success(parsed)
+        }
+
+        // Domestic 5G fallback via fast jsDelivr CDN / gh-proxy when api.github.com is throttled
+        val gradleText = httpGetCdnText("$GITHUB_REPO@main/app/build.gradle.kts", useBootstrapProxy = false)
+        if (!gradleText.isNullOrBlank()) {
+            val match = Regex("""versionName\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"""").find(gradleText)
+            val latestClean = match?.groupValues?.getOrNull(1).orEmpty()
+            if (latestClean.isNotBlank()) {
+                val dlUrl =
+                    "https://github.com/$GITHUB_REPO/releases/download/v$latestClean/GVIgniter-v$latestClean-$flavorSuffix.apk"
+                return@withContext Result.success(
+                    AppUpdateInfo(
+                        latestVersion = latestClean,
+                        releaseTitle = "GV 点火器 v$latestClean",
+                        releaseNotes = "已通过国内高速镜像检测到最新正式版（点击下方按钮直接下载对应 ${if (isRootEdition) "Root" else "Shizuku"} 安装包）。",
+                        downloadUrl = dlUrl,
+                        mirrorDownloadUrl = "https://gh-proxy.com/$dlUrl",
+                        releasePageUrl = "https://github.com/$GITHUB_REPO/releases/tag/v$latestClean",
+                        isUpdateAvailable = isNewerSemver(latestClean, currentClean)
+                    )
+                )
+            }
+        }
+
+        Result.failure(IllegalStateException("无法连接更新服务器，请检查网络或稍后重试"))
+    }
+
+    private fun normalizeSemver(raw: String): String {
+        val cleaned = raw.trim().removePrefix("v").removePrefix("V")
+        return cleaned.substringBefore('-')
+    }
+
+    private fun isNewerSemver(latest: String, current: String): Boolean {
+        val lParts = latest.split('.').map { it.toIntOrNull() ?: 0 }
+        val cParts = current.split('.').map { it.toIntOrNull() ?: 0 }
+        val maxLen = maxOf(lParts.size, cParts.size)
+        for (i in 0 until maxLen) {
+            val l = lParts.getOrElse(i) { 0 }
+            val c = cParts.getOrElse(i) { 0 }
+            if (l != c) return l > c
+        }
+        return false
+    }
 }

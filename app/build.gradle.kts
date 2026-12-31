@@ -18,8 +18,8 @@ android {
         applicationId = "com.gvigniter.app"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = 43
-        versionName = "3.1.3"
+        versionCode = 44
+        versionName = "3.1.4"
 
         ndk {
             // Pixel 8/9/10/11+ (Android 14–18) 64-bit ARM with 16 KB page alignment

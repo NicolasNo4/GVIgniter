@@ -111,6 +111,7 @@ fun IgniterAppScreen(viewModel: IgnitionViewModel) {
                 topBar = {
                     TopMinimalBar(
                         shizukuStatus = state.shizukuStatus,
+                        hasUpdateAvailable = state.updateInfo?.isUpdateAvailable == true,
                         onShizukuCapsuleClick = { viewModel.refreshShizukuAndRequestIfNeeded() },
                         onOpenSettings = { showSettingsSheet = true }
                     )
@@ -188,6 +189,10 @@ fun IgniterAppScreen(viewModel: IgnitionViewModel) {
                 SettingsBottomSheet(
                     settings = state.settings,
                     coreVersion = state.coreVersion,
+                    isCheckingUpdate = state.isCheckingUpdate,
+                    updateInfo = state.updateInfo,
+                    updateCheckMessage = state.updateCheckMessage,
+                    onCheckUpdate = { viewModel.checkForUpdates(silent = false) },
                     onSelectTheme = { preset -> viewModel.updateThemePreset(preset) },
                     onSaveSettings = { updated -> viewModel.updateSettings(updated) },
                     onDismiss = { showSettingsSheet = false }
@@ -214,6 +219,7 @@ fun IgniterAppScreen(viewModel: IgnitionViewModel) {
 @Composable
 private fun TopMinimalBar(
     shizukuStatus: ShizukuStatus,
+    hasUpdateAvailable: Boolean,
     onShizukuCapsuleClick: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
@@ -289,20 +295,32 @@ private fun TopMinimalBar(
                 )
             }
 
-            IconButton(
-                onClick = onOpenSettings,
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .background(palette.cardGlass)
-                    .border(0.8.dp, palette.borderHighlightTop, CircleShape)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Tune,
-                    contentDescription = "设置",
-                    tint = palette.textPrimary,
-                    modifier = Modifier.size(18.dp)
-                )
+            Box {
+                IconButton(
+                    onClick = onOpenSettings,
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(palette.cardGlass)
+                        .border(0.8.dp, palette.borderHighlightTop, CircleShape)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Tune,
+                        contentDescription = "设置",
+                        tint = palette.textPrimary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                if (hasUpdateAvailable) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .size(9.dp)
+                            .clip(CircleShape)
+                            .background(palette.coralError)
+                            .border(1.2.dp, palette.canvasTop, CircleShape)
+                    )
+                }
             }
         }
     }

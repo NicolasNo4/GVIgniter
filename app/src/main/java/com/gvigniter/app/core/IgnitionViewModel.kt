@@ -14,6 +14,7 @@ import androidx.lifecycle.viewModelScope
 import com.gvigniter.app.BuildConfig
 import com.gvigniter.app.data.NodeRepository
 import com.gvigniter.app.model.AppSettings
+import com.gvigniter.app.model.AppUpdateInfo
 import com.gvigniter.app.model.ConnectionStage
 import com.gvigniter.app.model.ExitIpInfo
 import com.gvigniter.app.model.LogEntry
@@ -55,7 +56,10 @@ data class IgniterUiState(
     val coreVersion: String = "",
     val regionCards: Map<RegionCode, RegionCardState> = emptyMap(),
     val logs: List<LogEntry> = emptyList(),
-    val settings: AppSettings = AppSettings()
+    val settings: AppSettings = AppSettings(),
+    val isCheckingUpdate: Boolean = false,
+    val updateInfo: AppUpdateInfo? = null,
+    val updateCheckMessage: String? = null
 )
 
 class IgnitionViewModel(application: Application) : AndroidViewModel(application) {
@@ -117,6 +121,11 @@ class IgnitionViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             checkExistingVpnStateOnLaunch()
             refreshNodePool()
+        }
+        // Lightweight silent update check against GitHub Releases
+        viewModelScope.launch {
+            delay(1800)
+            checkForUpdates(silent = true)
         }
     }
 
@@ -192,6 +201,23 @@ class IgnitionViewModel(application: Application) : AndroidViewModel(application
                 }
             }
         }
+    }
+
+    private fun resolveHopBootstrap(
+        candidate: ProxyNode,
+        configuredBootstrap: ProxyNode?
+    ): ProxyNode? {
+        if (!candidate.viaBootstrap) return null
+        if (candidate.bootstrapUri.isNotBlank()) {
+            val parsed = XrayConfigBuilder.parseNodeUri(
+                rawLine = candidate.bootstrapUri,
+                fallbackRegion = RegionCode.US,
+                isPrivate = true,
+                sourceTag = "auto-bootstrap"
+            )
+            if (parsed != null) return parsed
+        }
+        return configuredBootstrap
     }
 
     private fun buildBootstrapFallbackNode(
@@ -361,6 +387,10 @@ class IgnitionViewModel(application: Application) : AndroidViewModel(application
                     customSubUrl = settings.customSubUrl,
                     useBootstrapProxy = useBootProxy
                 )
+                val pulledSummary = RegionCode.entries.joinToString(" ") { r ->
+                    "${r.code}:${publicCandidates[r].orEmpty().size}"
+                }
+                appendLog(LogLevel.INFO, "已拉取公共候选源 ($pulledSummary)，开始并发测活...")
                 val workerCandidates = repository.fetchWorkerNodes(settings, publicCandidates)
                 val xraySemaphore = Semaphore(18)
 
@@ -410,10 +440,104 @@ class IgnitionViewModel(application: Application) : AndroidViewModel(application
                                 val chainSuffix = if (chainedCnt > 0) " · ⚡引导 $chainedCnt" else ""
                                 appendLog(LogLevel.OK, "[${region.code} ${region.cnName}] 测活完成: $aliveCnt 个可用 ($breakdown$chainSuffix · 最优 ${bestMs}ms)")
                             } else {
-                                appendLog(LogLevel.WARN, "[${region.code} ${region.cnName}] 暂未测得可用节点，可在设置配置引导节点或长按添加私有节点")
+                                appendLog(LogLevel.WARN, "[${region.code} ${region.cnName}] 首轮直连未测得可用节点")
                             }
                         }
                     }.awaitAll()
+                }
+
+                // Zero-config Auto Self-Bootstrap:
+                // When a user has NO personal Bootstrap node (e.g. China Telecom 5G default install),
+                // if Round 1 punched out at least 1 alive direct node in ANY region while other regions
+                // got 0 nodes, automatically promote the fastest alive direct node as a temporary
+                // Bootstrap proxy to fetch fresh GitHub Raw pools & rescue all 0-node regions!
+                if (activeBootstrap == null) {
+                    val starvedRegions = RegionCode.entries.filter { r ->
+                        (_uiState.value.regionCards[r]?.aliveCount ?: 0) == 0
+                    }
+                    val autoBootCandidate = _uiState.value.regionCards.values
+                        .flatMap { it.candidates }
+                        .filter { it.isAlive && !it.viaBootstrap && it.latencyMs <= 3800L && it.rawUri.isNotBlank() }
+                        .minByOrNull { n ->
+                            val protoRank = when {
+                                n.protocol == com.gvigniter.app.model.NodeProtocol.HYSTERIA2 -> 0L
+                                n.protocol == com.gvigniter.app.model.NodeProtocol.VLESS && n.reality -> 40L
+                                n.protocol == com.gvigniter.app.model.NodeProtocol.TROJAN -> 80L
+                                n.protocol == com.gvigniter.app.model.NodeProtocol.VMESS -> 100L
+                                else -> 160L
+                            }
+                            n.latencyMs + protoRank
+                        }
+
+                    if (starvedRegions.isNotEmpty() && autoBootCandidate != null) {
+                        val autoBootTagged = autoBootCandidate.copy(sourceTag = "auto-bootstrap")
+                        appendLog(
+                            LogLevel.INFO,
+                            "⚡ 无个人引导且 ${starvedRegions.joinToString("/") { it.code }} 直连受阻，自动借用 [${autoBootTagged.region.code} · ${autoBootTagged.protocol.label} · ${autoBootTagged.latencyMs}ms] 启动二次穿透自举！"
+                        )
+                        val startedAuto = XrayEngine.startBootstrapProxy(autoBootTagged)
+                        if (startedAuto.isSuccess) {
+                            val liveAutoBoot = (startedAuto.getOrNull() ?: autoBootTagged).copy(
+                                sourceTag = "auto-bootstrap",
+                                viaBootstrap = false
+                            )
+                            delay(250)
+                            _uiState.update { state ->
+                                state.copy(
+                                    regionCards = state.regionCards.mapValues { (r, c) ->
+                                        if (r in starvedRegions) c.copy(isRefreshing = true) else c
+                                    }
+                                )
+                            }
+                            val rescuedPools = if (starvedRegions.any { publicCandidates[it].orEmpty().size < 20 }) {
+                                repository.fetchPublicSixRegionCandidates(
+                                    customSubUrl = settings.customSubUrl,
+                                    useBootstrapProxy = true
+                                )
+                            } else {
+                                publicCandidates
+                            }
+                            coroutineScope {
+                                starvedRegions.map { region ->
+                                    async {
+                                        val existing = _uiState.value.regionCards[region]?.candidates.orEmpty()
+                                        val freshPub = rescuedPools[region].orEmpty()
+                                        val combined = (existing + freshPub)
+                                            .distinctBy { "${it.protocol}-${it.host.lowercase()}:${it.port}-${it.wsPath}" }
+                                        val probed = repository.probeRegionCandidates(
+                                            candidates = combined,
+                                            xraySemaphore = xraySemaphore,
+                                            bootstrapNode = liveAutoBoot
+                                        )
+                                        _uiState.update { state ->
+                                            val oldCard = state.regionCards[region] ?: RegionCardState(region)
+                                            state.copy(
+                                                regionCards = state.regionCards + (region to oldCard.copy(
+                                                    candidates = probed,
+                                                    isRefreshing = false
+                                                ))
+                                            )
+                                        }
+                                        val aliveList = probed.filter { it.isAlive }
+                                        if (aliveList.isNotEmpty()) {
+                                            val bestMs = aliveList.minOfOrNull { it.latencyMs }
+                                            appendLog(
+                                                LogLevel.OK,
+                                                "[${region.code} ${region.cnName}] ⚡自动自举救活 ${aliveList.size} 个可用节点 (最优 ${bestMs}ms)"
+                                            )
+                                        } else {
+                                            appendLog(
+                                                LogLevel.WARN,
+                                                "[${region.code} ${region.cnName}] 二次自举后仍无可用节点，建议在设置配置个人引导节点"
+                                            )
+                                        }
+                                    }
+                                }.awaitAll()
+                            }
+                        } else {
+                            appendLog(LogLevel.WARN, "自动自举引导本地启动失败，维持首轮直连结果")
+                        }
+                    }
                 }
             } finally {
                 XrayEngine.stopBootstrapProxy()
@@ -493,12 +617,13 @@ class IgnitionViewModel(application: Application) : AndroidViewModel(application
                 failIgnition("[${region.cnName}] 候选节点握手超时，请刷新节点池重试")
                 return@launch
             }
+            val chosenHopBootstrap = resolveHopBootstrap(chosen, activeBootstrap)
 
             val intent = Intent(appContext, PreHopVpnService::class.java).apply {
                 action = PreHopVpnService.ACTION_START
                 putExtra(PreHopVpnService.EXTRA_NODE_URI, chosen.rawUri)
-                if (chosen.viaBootstrap && activeBootstrap != null) {
-                    putExtra(PreHopVpnService.EXTRA_BOOTSTRAP_URI, activeBootstrap.rawUri)
+                if (chosenHopBootstrap != null) {
+                    putExtra(PreHopVpnService.EXTRA_BOOTSTRAP_URI, chosenHopBootstrap.rawUri)
                 }
                 putExtra(PreHopVpnService.EXTRA_REGION_CODE, region.code)
             }
@@ -725,7 +850,7 @@ class IgnitionViewModel(application: Application) : AndroidViewModel(application
                         while (triedIdx < tries.size) {
                             val candidate = tries[triedIdx]
                             triedIdx++
-                            val hopBootstrap = if (candidate.viaBootstrap) activeBootstrap else null
+                            val hopBootstrap = resolveHopBootstrap(candidate, activeBootstrap)
                             val protoTag = if (hopBootstrap != null) "⚡引导→${candidate.protocol.label}" else candidate.protocol.label
                             appendLog(LogLevel.INFO, "拉起本地前置通道 ($triedIdx/${tries.size}) [$protoTag]: ${candidate.name}")
                             if (XrayEngine.startLocalProxy(candidate, bootstrapNode = hopBootstrap).isFailure) {
@@ -956,9 +1081,9 @@ class IgnitionViewModel(application: Application) : AndroidViewModel(application
     private suspend fun pickVerifiedNode(candidates: List<ProxyNode>, bootstrapNode: ProxyNode? = null): ProxyNode? {
         for (node in candidates.take(4)) {
             if (node.isAlive) return node
-            val hop = if (node.viaBootstrap) bootstrapNode else null
+            val hop = resolveHopBootstrap(node, bootstrapNode)
             val (prepared, ms) = XrayEngine.measureNodeWithPrepared(node, 4500L, bootstrapNode = hop)
-            if (ms > 0) return prepared.copy(latencyMs = ms)
+            if (ms > 0) return prepared.copy(latencyMs = ms, bootstrapUri = node.bootstrapUri)
         }
         return candidates.firstOrNull()
     }
@@ -1061,6 +1186,51 @@ class IgnitionViewModel(application: Application) : AndroidViewModel(application
         val updated = _uiState.value.settings.copy(themePreset = preset)
         repository.saveSettings(updated)
         _uiState.update { it.copy(settings = updated) }
+    }
+
+    fun checkForUpdates(silent: Boolean = false) {
+        if (_uiState.value.isCheckingUpdate) return
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isCheckingUpdate = true,
+                    updateCheckMessage = if (silent) it.updateCheckMessage else "正在检查 GitHub 最新版本..."
+                )
+            }
+            val result = repository.checkAppUpdate(
+                currentVersionName = BuildConfig.VERSION_NAME,
+                isRootEdition = BuildConfig.IS_ROOT_EDITION
+            )
+            result.onSuccess { info ->
+                val msg = if (info.isUpdateAvailable) {
+                    "发现新版本 v${info.latestVersion}"
+                } else {
+                    "当前已是最新版本 (v${info.latestVersion})"
+                }
+                _uiState.update {
+                    it.copy(
+                        isCheckingUpdate = false,
+                        updateInfo = info,
+                        updateCheckMessage = msg
+                    )
+                }
+                if (info.isUpdateAvailable) {
+                    appendLog(LogLevel.OK, "发现新版本 v${info.latestVersion}，可在右上角设置中一键下载更新")
+                } else if (!silent) {
+                    appendLog(LogLevel.INFO, "检查更新完成：当前已是最新版本 v${BuildConfig.VERSION_NAME}")
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isCheckingUpdate = false,
+                        updateCheckMessage = if (silent) it.updateCheckMessage else (err.message ?: "检查更新失败")
+                    )
+                }
+                if (!silent) {
+                    appendLog(LogLevel.WARN, "检查更新失败: ${err.message}")
+                }
+            }
+        }
     }
 
     fun clearLogs() {

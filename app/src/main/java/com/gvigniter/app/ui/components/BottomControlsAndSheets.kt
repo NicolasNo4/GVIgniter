@@ -39,12 +39,15 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -77,6 +80,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.gvigniter.app.BuildConfig
 import com.gvigniter.app.model.AppSettings
+import com.gvigniter.app.model.AppUpdateInfo
 import com.gvigniter.app.model.LogEntry
 import com.gvigniter.app.model.LogLevel
 import com.gvigniter.app.model.RegionCardState
@@ -699,6 +703,10 @@ fun RegionOptionsBottomSheet(
 fun SettingsBottomSheet(
     settings: AppSettings,
     coreVersion: String,
+    isCheckingUpdate: Boolean,
+    updateInfo: AppUpdateInfo?,
+    updateCheckMessage: String?,
+    onCheckUpdate: () -> Unit,
     onSelectTheme: (ThemePreset) -> Unit,
     onSaveSettings: (AppSettings) -> Unit,
     onDismiss: () -> Unit
@@ -929,6 +937,147 @@ fun SettingsBottomSheet(
             }
 
             Spacer(modifier = Modifier.height(12.dp))
+
+            // Version & In-App Update Card
+            val editionLabel = if (BuildConfig.IS_ROOT_EDITION) "Root 版" else "Shizuku 免 Root 版"
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(if (updateInfo?.isUpdateAvailable == true) palette.cardGlassSelected else palette.cardGlass)
+                    .border(
+                        1.dp,
+                        if (updateInfo?.isUpdateAvailable == true) palette.primaryAccent.copy(alpha = 0.55f) else palette.subtleOutline,
+                        RoundedCornerShape(16.dp)
+                    )
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.SystemUpdate,
+                                contentDescription = null,
+                                tint = palette.primaryAccent,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "版本与检查更新",
+                                color = palette.textPrimary,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "当前 v${BuildConfig.VERSION_NAME} · $editionLabel",
+                            style = TabularMonoStyle,
+                            color = palette.textSecondary,
+                            fontSize = 11.5.sp
+                        )
+                    }
+                    Button(
+                        onClick = onCheckUpdate,
+                        enabled = !isCheckingUpdate,
+                        shape = RoundedCornerShape(50),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = palette.primaryAccent.copy(alpha = 0.16f),
+                            contentColor = palette.primaryAccent
+                        )
+                    ) {
+                        if (isCheckingUpdate) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(14.dp),
+                                strokeWidth = 2.dp,
+                                color = palette.primaryAccent
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("检查中", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        } else {
+                            Text("检查更新", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+
+                if (!updateCheckMessage.isNullOrBlank()) {
+                    Text(
+                        text = updateCheckMessage,
+                        color = when {
+                            updateInfo?.isUpdateAvailable == true -> palette.primaryAccent
+                            updateCheckMessage.contains("最新") -> palette.emeraldConnected
+                            else -> palette.textSecondary
+                        },
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+
+                if (updateInfo != null && updateInfo.isUpdateAvailable) {
+                    if (updateInfo.releaseNotes.isNotBlank()) {
+                        Text(
+                            text = updateInfo.releaseNotes
+                                .replace(Regex("[#*`>]"), "")
+                                .lines()
+                                .map { it.trim() }
+                                .filter { it.isNotBlank() }
+                                .take(4)
+                                .joinToString("\n"),
+                            color = palette.textSecondary,
+                            fontSize = 11.sp,
+                            lineHeight = 16.sp,
+                            maxLines = 4,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                runCatching {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(updateInfo.mirrorDownloadUrl)))
+                                }
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = palette.primaryAccent,
+                                contentColor = palette.onPrimaryAccent
+                            ),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("国内加速下载", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                        TextButton(
+                            onClick = {
+                                runCatching {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(updateInfo.downloadUrl)))
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = "GitHub 原链下载",
+                                color = palette.primaryAccent,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
 
             // Android 16/17+ Notification & Restricted Settings quick entry
             TextButton(
