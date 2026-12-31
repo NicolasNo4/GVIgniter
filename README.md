@@ -3,15 +3,15 @@
 [![Android 14–18](https://img.shields.io/badge/Android-14%20%E2%80%93%2018%20(16%20KB%20Aligned)-3DDC84?logo=android&logoColor=white)](https://developer.android.com/guide/practices/page-sizes)
 [![Kotlin](https://img.shields.io/badge/Kotlin-Jetpack%20Compose%20%2B%20Material%203-7F52FF?logo=kotlin&logoColor=white)](https://kotlinlang.org/)
 [![Xray-core](https://img.shields.io/badge/Core-Xray%20v26%20(HY2%20%2F%20VMess%20%2F%20VLESS)-0284C7)](https://github.com/XTLS/Xray-core)
-[![Release](https://img.shields.io/badge/Release-v3.1.1-1A73E8)](https://github.com/NicolasNo4/GVIgniter/releases/latest)
+[![Release](https://img.shields.io/badge/Release-v3.1.2-1A73E8)](https://github.com/NicolasNo4/GVIgniter/releases/latest)
 
 **GV 点火器（GV Igniter）** 是一款专为 **Google Pixel（Android 14 / 15 / 16 / 17，前瞻兼容 Android 18）** 打造的旗舰级原生 Android 应用，提供 **免 Root（Shizuku）版** 与 **Root（su）版** 双版本。
 
 单击任意地区卡片，App 即自动在本地拉起零冲突前置通道（不占系统 `VpnService` 槽位）→ 经 Shizuku / Root 注入全局代理并毫秒级唤醒 Pixel 系统内置 **VPN by Google**（`com.google.android.apps.privacy.wildlife`）→ 校验原生 IKEv2/IPsec 隧道落地目标国家 → 自动清理并关闭前置通道，让 Google VPN 以 **100% 原生零残留状态** 运行。
 
-> ### 📦 立即下载安装（v3.1.1 · 16 KB 内存页对齐 · `arm64-v8a`）
-> - **免 Root 版（推荐，配合 Shizuku 无线调试）**：👉 **[点击下载 GVIgniter-v3.1.1-shizuku.apk](https://github.com/NicolasNo4/GVIgniter/releases/latest/download/GVIgniter-v3.1.1-shizuku.apk)**
-> - **Root 版（免 Shizuku，适配 Magisk / KernelSU / APatch）**：👉 **[点击下载 GVIgniter-v3.1.1-root.apk](https://github.com/NicolasNo4/GVIgniter/releases/latest/download/GVIgniter-v3.1.1-root.apk)**
+> ### 📦 立即下载安装（v3.1.2 · 16 KB 内存页对齐 · `arm64-v8a`）
+> - **免 Root 版（推荐，配合 Shizuku 无线调试）**：👉 **[点击下载 GVIgniter-v3.1.2-shizuku.apk](https://github.com/NicolasNo4/GVIgniter/releases/latest/download/GVIgniter-v3.1.2-shizuku.apk)**
+> - **Root 版（免 Shizuku，适配 Magisk / KernelSU / APatch）**：👉 **[点击下载 GVIgniter-v3.1.2-root.apk](https://github.com/NicolasNo4/GVIgniter/releases/latest/download/GVIgniter-v3.1.2-root.apk)**
 > - **全部历史版本与校验信息**：[查看 GitHub Releases](https://github.com/NicolasNo4/GVIgniter/releases)
 
 ---
@@ -54,13 +54,13 @@
 ## 🚀 安装与使用指南
 
 ### 方式一：免 Root 版（推荐，适配未解锁 Pixel）
-1. 下载并安装 **[GVIgniter-v3.1.1-shizuku.apk](https://github.com/NicolasNo4/GVIgniter/releases/latest/download/GVIgniter-v3.1.1-shizuku.apk)**。
+1. 下载并安装 **[GVIgniter-v3.1.2-shizuku.apk](https://github.com/NicolasNo4/GVIgniter/releases/latest/download/GVIgniter-v3.1.2-shizuku.apk)**。
 2. 在手机上启动 **Shizuku**（开启开发者选项 → 无线调试即可，无需电脑）。
 3. 打开 **GV 点火器**，点击右上角状态胶囊授予 Shizuku 权限（胶囊变为绿点「Shizuku 已就绪」）。
 4. 等待首轮 6 地区节点池测活完毕，**单击任意地区卡片** 即可自动完成「前置测通 → 唤醒 Google VPN → 校验出口 → 清理前置」全流程。
 
 ### 方式二：Root 版（免 Shizuku）
-1. 下载并安装 **[GVIgniter-v3.1.1-root.apk](https://github.com/NicolasNo4/GVIgniter/releases/latest/download/GVIgniter-v3.1.1-root.apk)**。
+1. 下载并安装 **[GVIgniter-v3.1.2-root.apk](https://github.com/NicolasNo4/GVIgniter/releases/latest/download/GVIgniter-v3.1.2-root.apk)**。
 2. 在 Magisk / KernelSU / APatch 弹窗中授予 `su` 权限后即可直接使用。
 3. 若 Root 设备因系统完整性校验无法开启原生 Google VPN，可长按任意地区卡片开启 **「仅用前置直连（不跳 Google VPN）」** 使用系统级 Xray TUN 隧道。
 

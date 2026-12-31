@@ -47,6 +47,8 @@ class ShizukuController(private val context: Context) {
 
     @Volatile
     private var shellService: IShellService? = null
+    @Volatile
+    private var suSupportsShellUid: Boolean? = null
     private val bindMutex = Mutex()
     private var pendingBind: CompletableDeferred<IShellService?>? = null
 
@@ -129,17 +131,54 @@ class ShizukuController(private val context: Context) {
         return paths.any { File(it).exists() }
     }
 
-    private fun execSuSync(cmd: String, timeoutSec: Long = 20L): Pair<Int, String> {
-        val proc = ProcessBuilder("su", "-c", cmd)
-            .redirectErrorStream(true)
-            .start()
-        val out = proc.inputStream.bufferedReader().use { it.readText() }
+    private fun buildCleanShellProcess(args: List<String>): ProcessBuilder {
+        return ProcessBuilder(args).apply {
+            redirectErrorStream(true)
+            val env = environment()
+            // Strip app-inherited ART/linker paths so `am`, `pm`, `settings`, `uiautomator`
+            // never load com.gvigniter.app's private TMPDIR / LD_LIBRARY_PATH under su.
+            env.remove("LD_LIBRARY_PATH")
+            env.remove("CLASSPATH")
+            env["HOME"] = "/data/local/tmp"
+            env["TMPDIR"] = "/data/local/tmp"
+            env["PATH"] = "/product/bin:/apex/com.android.runtime/bin:/apex/com.android.art/bin:/system_ext/bin:/system/bin:/system/xbin:/odm/bin:/vendor/bin"
+        }
+    }
+
+    private fun execSuSync(
+        cmd: String,
+        timeoutSec: Long = 20L,
+        preferShellUid: Boolean = false
+    ): Pair<Int, String> {
+        val args = if (preferShellUid && suSupportsShellUid == true) {
+            listOf("su", "2000", "-c", cmd)
+        } else {
+            listOf("su", "-c", cmd)
+        }
+        val proc = buildCleanShellProcess(args).start()
+        runCatching { proc.outputStream.close() }
+        val outBuf = StringBuilder()
+        val readerThread = Thread {
+            runCatching {
+                proc.inputStream.bufferedReader().use { reader ->
+                    var line: String?
+                    while (reader.readLine().also { line = it } != null) {
+                        outBuf.appendLine(line)
+                    }
+                }
+            }
+        }.apply {
+            isDaemon = true
+            start()
+        }
         val finished = proc.waitFor(timeoutSec, TimeUnit.SECONDS)
         if (!finished) {
             proc.destroyForcibly()
-            return -1 to out
+            readerThread.join(500L)
+            return -1 to outBuf.toString().trim()
         }
-        return proc.exitValue() to out
+        readerThread.join(1500L)
+        return proc.exitValue() to outBuf.toString().trim()
     }
 
     fun isShizukuInstalled(): Boolean {
@@ -165,9 +204,24 @@ class ShizukuController(private val context: Context) {
     fun refreshStatus(): ShizukuStatus {
         if (BuildConfig.IS_ROOT_EDITION) {
             val next = runCatching {
-                val (code, out) = execSuSync("id", timeoutSec = 4L)
+                val (code, out) = execSuSync("id", timeoutSec = 4L, preferShellUid = false)
                 when {
-                    code == 0 && out.contains("uid=0") -> ShizukuStatus.READY
+                    code == 0 && out.contains("uid=0") -> {
+                        if (suSupportsShellUid == null) {
+                            val (sCode, sOut) = runCatching {
+                                val p = buildCleanShellProcess(listOf("su", "2000", "-c", "id")).start()
+                                runCatching { p.outputStream.close() }
+                                val txt = p.inputStream.bufferedReader().use { it.readText() }
+                                val ok = p.waitFor(3L, TimeUnit.SECONDS)
+                                if (!ok) {
+                                    p.destroyForcibly()
+                                    -1 to ""
+                                } else p.exitValue() to txt
+                            }.getOrDefault(-1 to "")
+                            suSupportsShellUid = (sCode == 0 && sOut.contains("uid=2000"))
+                        }
+                        ShizukuStatus.READY
+                    }
                     hasSuBinary() -> ShizukuStatus.UNAUTHORIZED
                     else -> ShizukuStatus.NOT_INSTALLED
                 }
@@ -230,7 +284,9 @@ class ShizukuController(private val context: Context) {
     suspend fun exec(cmd: String): Result<String> = withContext(Dispatchers.IO) {
         if (BuildConfig.IS_ROOT_EDITION) {
             return@withContext runCatching {
-                val (code, out) = execSuSync(cmd, timeoutSec = 25L)
+                // Drop to uid=2000 (shell) when supported so am/pm/settings/uiautomator execute
+                // with the exact same UID & SELinux behavior as Shizuku (prevents Android 17 wildlife crashes).
+                val (code, out) = execSuSync(cmd, timeoutSec = 25L, preferShellUid = true)
                 if (code != 0 && out.isBlank()) {
                     throw IllegalStateException("Root su 执行失败 (exit=$code)，请在 Magisk / KernelSU 中授予 Root 权限")
                 }
@@ -251,12 +307,12 @@ class ShizukuController(private val context: Context) {
         val token = "${System.currentTimeMillis()}_${port}"
         val cmd = """
             echo "$token" > /data/local/tmp/gv_proxy_token
-            settings put global http_proxy 127.0.0.1:$port
-            settings put global global_http_proxy_host 127.0.0.1
-            settings put global global_http_proxy_port $port
-            settings put global global_http_proxy_exclusion_list 127.0.0.1,localhost,::1
-            nohup sh -c 'sleep 110; TOK=$(cat /data/local/tmp/gv_proxy_token 2>/dev/null); if [ "${'$'}TOK" = "$token" ]; then rm -f /data/local/tmp/gv_proxy_token; settings put global http_proxy :0; settings delete global global_http_proxy_host >/dev/null 2>&1; settings delete global global_http_proxy_port >/dev/null 2>&1; settings delete global global_http_proxy_exclusion_list >/dev/null 2>&1; fi' >/dev/null 2>&1 &
-            settings get global http_proxy
+            settings --user 0 put global http_proxy 127.0.0.1:$port
+            settings --user 0 put global global_http_proxy_host 127.0.0.1
+            settings --user 0 put global global_http_proxy_port $port
+            settings --user 0 put global global_http_proxy_exclusion_list 127.0.0.1,localhost,::1
+            nohup sh -c 'sleep 110; TOK=$(cat /data/local/tmp/gv_proxy_token 2>/dev/null); if [ "${'$'}TOK" = "$token" ]; then rm -f /data/local/tmp/gv_proxy_token; settings --user 0 put global http_proxy :0; settings --user 0 delete global global_http_proxy_host >/dev/null 2>&1; settings --user 0 delete global global_http_proxy_port >/dev/null 2>&1; settings --user 0 delete global global_http_proxy_exclusion_list >/dev/null 2>&1; fi' </dev/null >/dev/null 2>&1 &
+            settings --user 0 get global http_proxy
         """.trimIndent()
         return exec(cmd).mapCatching { out ->
             if (!out.contains("127.0.0.1:$port")) {
@@ -269,10 +325,10 @@ class ShizukuController(private val context: Context) {
         exec(
             """
             rm -f /data/local/tmp/gv_proxy_token
-            settings put global http_proxy :0
-            settings delete global global_http_proxy_host >/dev/null 2>&1 || true
-            settings delete global global_http_proxy_port >/dev/null 2>&1 || true
-            settings delete global global_http_proxy_exclusion_list >/dev/null 2>&1 || true
+            settings --user 0 put global http_proxy :0
+            settings --user 0 delete global global_http_proxy_host >/dev/null 2>&1 || true
+            settings --user 0 delete global global_http_proxy_port >/dev/null 2>&1 || true
+            settings --user 0 delete global global_http_proxy_exclusion_list >/dev/null 2>&1 || true
             """.trimIndent()
         )
     }
@@ -327,10 +383,11 @@ class ShizukuController(private val context: Context) {
         onLog("系统 API $sdk · 极速跳转开启 Google VPN 并立即切回前台...")
 
         val uiScript = """
-            COMP=${'$'}(cmd package resolve-activity --brief -a com.android.settings.action.wildlife 2>/dev/null | tail -n 1)
+            COMP=${'$'}(cmd package resolve-activity --user 0 --brief -a com.android.settings.action.wildlife 2>/dev/null | tail -n 1)
             if [ -z "${'$'}COMP" ]; then COMP="$WILDLIFE_PKG/.settings.settingsui.MainSettingsActivity"; fi
-            am start -n ${'$'}COMP >/dev/null 2>&1
+            am start --user 0 -n ${'$'}COMP >/dev/null 2>&1
             sleep 0.55
+            pkill -f uiautomator >/dev/null 2>&1 || true
             rm -f /data/local/tmp/gv_ig1.xml
             uiautomator dump /data/local/tmp/gv_ig1.xml >/dev/null 2>&1
 
@@ -344,14 +401,14 @@ class ShizukuController(private val context: Context) {
                 input tap ${'$'}(( (${'$'}1 + ${'$'}3) / 2 )) ${'$'}(( (${'$'}2 + ${'$'}4) / 2 ))
                 sleep 0.25
                 rm -f /data/local/tmp/gv_ig1.xml
-                am start -n ${context.packageName}/.MainActivity --activity-reorder-to-front --activity-single-top >/dev/null 2>&1
+                am start --user 0 -n ${context.packageName}/.MainActivity --activity-reorder-to-front --activity-single-top >/dev/null 2>&1
                 echo "IGNITED_ERROR_RETRY"
                 exit 0
               fi
               echo "HEALING_ERROR_STATE_4"
-              pm clear $WILDLIFE_PKG >/dev/null 2>&1
+              pm clear --user 0 $WILDLIFE_PKG >/dev/null 2>&1
               sleep 0.4
-              am start -n ${'$'}COMP >/dev/null 2>&1
+              am start --user 0 -n ${'$'}COMP >/dev/null 2>&1
               # Poll up to 4.5s until Onboarding opt_in_button or switch_widget finishes rendering
               for _w in 1 2 3 4 5 6; do
                 sleep 0.75
@@ -363,7 +420,7 @@ class ShizukuController(private val context: Context) {
               done
             fi
 
-            # Case B: Onboarding Opt-In screen (Android 17 requires tapping "更多/More" 2-3x until "使用 VPN/Use VPN" completes)
+            # Case B: Onboarding Opt-In screen (opt_in_button stays fixed at bottom-right; avoid hammering uiautomator during Lottie animation)
             if grep -q 'opt_in_button' /data/local/tmp/gv_ig1.xml 2>/dev/null; then
               MOB=${'$'}(cat /data/local/tmp/gv_ig1.xml | sed 's/></>\n</g' | grep 'ignore_vpn_for_carrier_apps_toggle' | head -n 1)
               if echo "${'$'}MOB" | grep -q 'checked="false"'; then
@@ -372,20 +429,26 @@ class ShizukuController(private val context: Context) {
                 input tap ${'$'}(( (${'$'}1 + ${'$'}3) / 2 )) ${'$'}(( (${'$'}2 + ${'$'}4) / 2 ))
                 sleep 0.25
               fi
-              for _opt in 1 2 3 4 5; do
-                if ! grep -q 'opt_in_button' /data/local/tmp/gv_ig1.xml 2>/dev/null; then
-                  break
-                fi
-                OPT=${'$'}(cat /data/local/tmp/gv_ig1.xml | sed 's/></>\n</g' | grep 'resource-id="com.google.android.apps.privacy.wildlife:id/opt_in_button"' | head -n 1)
-                OB=${'$'}(echo "${'$'}OPT" | sed -n 's/.*bounds="\[\([0-9]*\),\([0-9]*\)\]\[\([0-9]*\),\([0-9]*\)\]".*/\1 \2 \3 \4/p')
-                if [ -n "${'$'}OB" ]; then
-                  set -- ${'$'}OB
-                  input tap ${'$'}(( (${'$'}1 + ${'$'}3) / 2 )) ${'$'}(( (${'$'}2 + ${'$'}4) / 2 ))
-                fi
+              OPT=${'$'}(cat /data/local/tmp/gv_ig1.xml | sed 's/></>\n</g' | grep 'resource-id="com.google.android.apps.privacy.wildlife:id/opt_in_button"' | head -n 1)
+              OB=${'$'}(echo "${'$'}OPT" | sed -n 's/.*bounds="\[\([0-9]*\),\([0-9]*\)\]\[\([0-9]*\),\([0-9]*\)\]".*/\1 \2 \3 \4/p')
+              if [ -n "${'$'}OB" ]; then
+                set -- ${'$'}OB
+                OX=${'$'}(( (${'$'}1 + ${'$'}3) / 2 ))
+                OY=${'$'}(( (${'$'}2 + ${'$'}4) / 2 ))
+                # Tap 1 ("更多/More") -> scroll, Tap 2 ("更多/使用 VPN"), then check once if a 3rd tap or VPN dialog is needed
+                input tap ${'$'}OX ${'$'}OY
+                sleep 0.45
+                input tap ${'$'}OX ${'$'}OY
                 sleep 0.55
                 rm -f /data/local/tmp/gv_ig1.xml
                 uiautomator dump /data/local/tmp/gv_ig1.xml >/dev/null 2>&1
-              done
+                if grep -q 'opt_in_button' /data/local/tmp/gv_ig1.xml 2>/dev/null; then
+                  input tap ${'$'}OX ${'$'}OY
+                  sleep 0.55
+                  rm -f /data/local/tmp/gv_ig1.xml
+                  uiautomator dump /data/local/tmp/gv_ig1.xml >/dev/null 2>&1
+                fi
+              fi
               # Handle optional Android VPN permission confirmation dialog after fresh pm clear
               if grep -q 'android:id/button1' /data/local/tmp/gv_ig1.xml 2>/dev/null; then
                 OKB=${'$'}(cat /data/local/tmp/gv_ig1.xml | sed 's/></>\n</g' | grep 'resource-id="android:id/button1"' | head -n 1)
@@ -397,7 +460,7 @@ class ShizukuController(private val context: Context) {
                 fi
               fi
               rm -f /data/local/tmp/gv_ig1.xml /data/local/tmp/gv_ig2.xml
-              am start -n ${context.packageName}/.MainActivity --activity-reorder-to-front --activity-single-top >/dev/null 2>&1
+              am start --user 0 -n ${context.packageName}/.MainActivity --activity-reorder-to-front --activity-single-top >/dev/null 2>&1
               echo "IGNITED_ONBOARD_OPTIN"
               exit 0
             fi
@@ -426,13 +489,13 @@ class ShizukuController(private val context: Context) {
               fi
               sleep 0.2
               rm -f /data/local/tmp/gv_ig1.xml
-              am start -n ${context.packageName}/.MainActivity --activity-reorder-to-front --activity-single-top >/dev/null 2>&1
+              am start --user 0 -n ${context.packageName}/.MainActivity --activity-reorder-to-front --activity-single-top >/dev/null 2>&1
               echo "${'$'}TAG"
               exit 0
             fi
 
             rm -f /data/local/tmp/gv_ig1.xml
-            am start -n ${context.packageName}/.MainActivity --activity-reorder-to-front --activity-single-top >/dev/null 2>&1
+            am start --user 0 -n ${context.packageName}/.MainActivity --activity-reorder-to-front --activity-single-top >/dev/null 2>&1
             echo "NO_MATCH"
         """.trimIndent()
 
@@ -457,10 +520,12 @@ class ShizukuController(private val context: Context) {
         onLog("正在清理全局代理并极速关闭旧 Google VPN...")
         clearGlobalProxy()
         val script = """
-            COMP=${'$'}(cmd package resolve-activity --brief -a com.android.settings.action.wildlife 2>/dev/null | tail -n 1)
+            COMP=${'$'}(cmd package resolve-activity --user 0 --brief -a com.android.settings.action.wildlife 2>/dev/null | tail -n 1)
             if [ -z "${'$'}COMP" ]; then COMP="$WILDLIFE_PKG/.settings.settingsui.MainSettingsActivity"; fi
-            am start -n ${'$'}COMP >/dev/null 2>&1
+            am start --user 0 -n ${'$'}COMP >/dev/null 2>&1
             sleep 0.5
+            pkill -f uiautomator >/dev/null 2>&1 || true
+            rm -f /data/local/tmp/gv_reset.xml
             uiautomator dump /data/local/tmp/gv_reset.xml >/dev/null 2>&1
             SW=${'$'}(cat /data/local/tmp/gv_reset.xml 2>/dev/null | sed 's/></>\n</g' | grep 'package="com.google.android.apps.privacy.wildlife"' | grep -E 'resource-id="android:id/switch_widget"|class="android.widget.Switch"' | head -n 1)
             if echo "${'$'}SW" | grep -q 'checked="true"'; then
@@ -482,6 +547,6 @@ class ShizukuController(private val context: Context) {
     }
 
     suspend fun bringAppToFront() {
-        exec("am start -n ${context.packageName}/.MainActivity --activity-reorder-to-front --activity-single-top >/dev/null 2>&1")
+        exec("am start --user 0 -n ${context.packageName}/.MainActivity --activity-reorder-to-front --activity-single-top >/dev/null 2>&1")
     }
 }
