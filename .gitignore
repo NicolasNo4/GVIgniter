@@ -1,0 +1,23 @@
+# Gradle & Android Studio
+.gradle/
+.idea/
+.kotlin/
+build/
+app/build/
+local.properties
+*.iml
+*.log
+*.hprof
+captures/
+.cxx/
+
+# Large prebuilt Xray AAR (download from 2dust/AndroidLibXrayLite releases into app/libs/)
+app/libs/*.aar
+
+# Local scratch / cloud deploy artifacts
+cloud/
+.wrangler/
+*.apk
+*.aab
+*.jks
+*.keystore

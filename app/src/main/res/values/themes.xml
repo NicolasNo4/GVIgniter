@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Strictly zero deprecated android:statusBarColor / android:navigationBarColor for Android 15-18 -->
+    <style name="Theme.GVIgniter" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@android:color/black</item>
+    </style>
+</resources>
