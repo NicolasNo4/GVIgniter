@@ -194,14 +194,47 @@ class IgnitionViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    private fun buildBootstrapFallbackNode(
+        settings: AppSettings,
+        latencyOverrideMs: Long? = null
+    ): ProxyNode? {
+        val parsed = repository.parseBootstrapNode(settings) ?: return null
+        val effectiveMs = (latencyOverrideMs ?: repository.getLastBootstrapLatencyMs())
+            .takeIf { it > 0L } ?: 250L
+        return parsed.copy(viaBootstrap = false, latencyMs = effectiveMs)
+    }
+
+    private fun mergeBootstrapFallback(
+        region: RegionCode,
+        candidates: List<ProxyNode>,
+        bootstrapFallback: ProxyNode?
+    ): List<ProxyNode> {
+        if (bootstrapFallback == null || bootstrapFallback.region != region) return candidates
+        val sameEndpoint: (ProxyNode) -> Boolean = { n ->
+            n.id == bootstrapFallback.id ||
+                (n.protocol == bootstrapFallback.protocol &&
+                    n.host.equals(bootstrapFallback.host, ignoreCase = true) &&
+                    n.port == bootstrapFallback.port)
+        }
+        val existingAlive = candidates.firstOrNull { sameEndpoint(it) && it.isAlive }
+        if (existingAlive != null) return candidates
+        return listOf(bootstrapFallback) + candidates.filterNot(sameEndpoint)
+    }
+
     private fun createInitialState(): IgniterUiState {
         val settings = repository.loadSettings()
+        val bootFallback = buildBootstrapFallbackNode(settings)
         val cards = RegionCode.entries.associateWith { region ->
             val priv = repository.loadPrivateNodes(region)
             val cached = repository.loadCachedPoolNodes(region)
-            RegionCardState(
+            val merged = mergeBootstrapFallback(
                 region = region,
                 candidates = (priv + cached).distinctBy { it.id },
+                bootstrapFallback = bootFallback
+            )
+            RegionCardState(
+                region = region,
+                candidates = merged,
                 selectedNodeId = repository.getSelectedNodeId(region),
                 directOnlyMode = repository.isDirectOnlyMode(region),
                 isRefreshing = false
@@ -286,7 +319,30 @@ class IgnitionViewModel(application: Application) : AndroidViewModel(application
                     if (bootMs > 0) {
                         val started = XrayEngine.startBootstrapProxy(readyBoot)
                         if (started.isSuccess) {
-                            activeBootstrap = (started.getOrNull() ?: readyBoot).copy(latencyMs = bootMs)
+                            activeBootstrap = (started.getOrNull() ?: readyBoot).copy(
+                                latencyMs = bootMs,
+                                viaBootstrap = false
+                            )
+                            repository.saveLastBootstrapLatencyMs(bootMs)
+                            // Immediately expose the live Bootstrap node on its home region card (e.g. US)
+                            // as a guaranteed fallback even if the user taps another region mid-sync!
+                            val bootCardNode = activeBootstrap
+                            if (bootCardNode != null) {
+                                _uiState.update { state ->
+                                    val homeRegion = bootCardNode.region
+                                    val oldCard = state.regionCards[homeRegion] ?: RegionCardState(homeRegion)
+                                    val updatedList = mergeBootstrapFallback(
+                                        region = homeRegion,
+                                        candidates = oldCard.candidates,
+                                        bootstrapFallback = bootCardNode
+                                    )
+                                    state.copy(
+                                        regionCards = state.regionCards + (homeRegion to oldCard.copy(
+                                            candidates = updatedList
+                                        ))
+                                    )
+                                }
+                            }
                             delay(200)
                             appendLog(
                                 LogLevel.OK,
@@ -321,10 +377,17 @@ class IgnitionViewModel(application: Application) : AndroidViewModel(application
                             val combined = (bootAsDirect + priv + cfList + prevAlive + pubList)
                                 .distinctBy { "${it.protocol}-${it.host.lowercase()}:${it.port}-${it.wsPath}" }
 
-                            val probed = repository.probeRegionCandidates(
+                            val probedRaw = repository.probeRegionCandidates(
                                 candidates = combined,
                                 xraySemaphore = xraySemaphore,
                                 bootstrapNode = activeBootstrap
+                            )
+                            // Never let the already-verified Bootstrap node get dropped to dead (-1ms)
+                            // due to concurrent 18-way re-probing load: always keep it alive as fallback!
+                            val probed = mergeBootstrapFallback(
+                                region = region,
+                                candidates = probedRaw,
+                                bootstrapFallback = activeBootstrap?.copy(viaBootstrap = false)
                             )
                             repository.saveCachedPoolNodes(region, probed.filter { it.isAlive })
 
@@ -479,6 +542,34 @@ class IgnitionViewModel(application: Application) : AndroidViewModel(application
      * proxy, then ignite: provisioning exits through the target region and Google hands down that
      * region IKEv2 profile. Clean up only after takeover is validated.
      */
+    /**
+     * Identifies commercial cloud / shared VPN ASNs whose overseas IP blocks are frequently
+     * mapped to CN/HK or rejected with errorState=4 ("您当前所在的地点不支持 Google VPN")
+     * by Google's GeoIP database (e.g. Alibaba Cloud JP AS45102, Tencent, Huawei, Datacamp).
+     */
+    private fun isGoogleGeoRiskyOrg(org: String): Boolean {
+        if (org.isBlank()) return false
+        val riskyKeywords = listOf(
+            "Alibaba", "Aliyun", "AS45102",
+            "Tencent", "AS132203",
+            "Huawei", "AS136907",
+            "UCloud", "AS135377",
+            "Datacamp", "AS212238"
+        )
+        return riskyKeywords.any { org.contains(it, ignoreCase = true) }
+    }
+
+    /**
+     * Lightweight read-only check for Google VPN posting its "VPN 不可用 / 不支持 Google VPN"
+     * error notification during handshake, enabling fast node rotation instead of waiting 15s.
+     */
+    private suspend fun isWildlifeGeoRejected(): Boolean {
+        val out = shizukuController.exec(
+            "dumpsys notification --noredact 2>/dev/null | grep -E 'pkg=com.google.android.apps.privacy.wildlife|android.title=|android.text=' | grep -A 3 'pkg=com.google.android.apps.privacy.wildlife' | grep -E '不支持 Google VPN|VPN 不可用|isn.t available|not available' || true"
+        ).getOrNull().orEmpty()
+        return out.isNotBlank()
+    }
+
     /** True only while the platform IKEv2 (ipsec*) tunnel actually owns the default network. */
     private suspend fun gvTunnelAlive(): Boolean =
         hasActiveSystemVpn() ||
@@ -657,8 +748,8 @@ class IgnitionViewModel(application: Application) : AndroidViewModel(application
                                     appendLog(LogLevel.WARN, "严格拦截跨区伪装节点 (实测 $cc != 目标 ${region.code})，自动切换下一节点...")
                                     XrayEngine.stop()
                                 }
-                                probeExit.org.contains("Datacamp", ignoreCase = true) && !candidate.isPrivate && triedIdx < tries.size -> {
-                                    appendLog(LogLevel.WARN, "跳过 Google 易判不可用的商业共享 IP (${probeExit.ip} · Datacamp)，切换下一纯净出口...")
+                                isGoogleGeoRiskyOrg(probeExit.org) && !candidate.isPrivate && triedIdx < tries.size -> {
+                                    appendLog(LogLevel.WARN, "跳过 Google 易判不可用的云商/共享 IP (${probeExit.ip} · ${probeExit.org})，切换下一纯净出口...")
                                     XrayEngine.stop()
                                 }
                                 probeExit.latencyMs > 4500L && triedIdx < tries.size -> {
@@ -694,6 +785,7 @@ class IgnitionViewModel(application: Application) : AndroidViewModel(application
                         appendLog(LogLevel.INFO, "已注入系统全局代理，立刻静默唤醒 Google VPN...")
 
                         _uiState.update { it.copy(stage = ConnectionStage.WAKING_GV) }
+                        val geoRejectedBefore = isWildlifeGeoRejected()
                         val igniteRes = shizukuController.igniteWildlifeFreshSession(
                             onLog = { msg -> appendLog(LogLevel.INFO, msg) }
                         )
@@ -701,11 +793,16 @@ class IgnitionViewModel(application: Application) : AndroidViewModel(application
                             appendLog(LogLevel.WARN, "本次唤醒失败: ${igniteRes.exceptionOrNull()?.message}")
                         } else {
                             appendLog(LogLevel.INFO, "等待 Google VPN 完成地区鉴权与 IKEv2/IPsec 建链（15s 超时）...")
-                            // 15s per node: if Wildlife doesn't connect in 15s, immediately re-probe next node
+                            // 15s per node: fast-fail if Wildlife immediately rejects the IP (errorState=4),
+                            // otherwise rotate immediately after 15s.
                             for (tick in 1..20) {
                                 delay(750)
                                 if (gvTunnelAlive() || shizukuController.isWildlifeVpnConnected() || hasValidatedSystemVpn()) {
                                     gvConnected = true
+                                    break
+                                }
+                                if ((tick == 6 || tick == 12) && !geoRejectedBefore && isWildlifeGeoRejected()) {
+                                    appendLog(LogLevel.WARN, "检测到 Google VPN 拒收当前节点 IP (当前地点不支持)，提前中止等待并立即轮换下一纯净节点...")
                                     break
                                 }
                                 if (tick == 10) appendLog(LogLevel.INFO, "仍在等待 GV 接管... (7.5s / 15s)")
@@ -813,6 +910,14 @@ class IgnitionViewModel(application: Application) : AndroidViewModel(application
 
     private suspend fun getOrderedCandidatesForIgnition(region: RegionCode): List<ProxyNode> {
         var card = _uiState.value.regionCards[region] ?: return emptyList()
+        val bootFallback = buildBootstrapFallbackNode(_uiState.value.settings)
+        val mergedInitial = mergeBootstrapFallback(region, card.candidates, bootFallback)
+        if (mergedInitial != card.candidates) {
+            card = card.copy(candidates = mergedInitial)
+            _uiState.update { st ->
+                st.copy(regionCards = st.regionCards + (region to card))
+            }
+        }
         if (card.candidates.none { it.isAlive } && card.candidates.isNotEmpty()) {
             appendLog(LogLevel.INFO, "正在即时测速 [${region.cnName}] 候选节点...")
             val boot = repository.parseBootstrapNode(_uiState.value.settings)
@@ -822,8 +927,9 @@ class IgnitionViewModel(application: Application) : AndroidViewModel(application
             } finally {
                 XrayEngine.stopBootstrapProxy()
             }
+            val finalProbed = mergeBootstrapFallback(region, probed, bootFallback)
             _uiState.update { st ->
-                st.copy(regionCards = st.regionCards + (region to card.copy(candidates = probed)))
+                st.copy(regionCards = st.regionCards + (region to card.copy(candidates = finalProbed)))
             }
             card = _uiState.value.regionCards[region] ?: card
         }
@@ -933,7 +1039,14 @@ class IgnitionViewModel(application: Application) : AndroidViewModel(application
     fun updateSettings(newSettings: AppSettings) {
         val old = _uiState.value.settings
         repository.saveSettings(newSettings)
-        _uiState.update { it.copy(settings = newSettings) }
+        val newBootFallback = buildBootstrapFallbackNode(newSettings)
+        _uiState.update { st ->
+            val updatedCards = st.regionCards.mapValues { (region, card) ->
+                val cleaned = card.candidates.filterNot { it.sourceTag == "bootstrap" }
+                card.copy(candidates = mergeBootstrapFallback(region, cleaned, newBootFallback))
+            }
+            st.copy(settings = newSettings, regionCards = updatedCards)
+        }
         if (old.bootstrapNodeUri != newSettings.bootstrapNodeUri ||
             old.bootstrapEnabled != newSettings.bootstrapEnabled ||
             old.workerDomain != newSettings.workerDomain ||

@@ -318,15 +318,29 @@ class NodeRepository(context: Context) {
     }
 
     fun saveSettings(settings: AppSettings) {
-        prefs.edit()
+        val oldBootUri = prefs.getString("bootstrap_node_uri", "").orEmpty().trim()
+        val newBootUri = settings.bootstrapNodeUri.trim()
+        val editor = prefs.edit()
             .putString("theme_preset", settings.themePreset.name)
-            .putString("bootstrap_node_uri", settings.bootstrapNodeUri.trim())
+            .putString("bootstrap_node_uri", newBootUri)
             .putBoolean("bootstrap_enabled", settings.bootstrapEnabled)
             .putString("worker_domain", settings.workerDomain.trim())
             .putString("worker_uuid", settings.workerUuid.trim())
             .putString("custom_sub_url", settings.customSubUrl.trim())
             .putBoolean("auto_return_app", settings.autoReturnToApp)
-            .apply()
+        if (oldBootUri != newBootUri || !settings.bootstrapEnabled) {
+            editor.remove("last_bootstrap_latency_ms")
+        }
+        editor.apply()
+    }
+
+    fun getLastBootstrapLatencyMs(): Long =
+        prefs.getLong("last_bootstrap_latency_ms", -1L)
+
+    fun saveLastBootstrapLatencyMs(ms: Long) {
+        if (ms > 0L) {
+            prefs.edit().putLong("last_bootstrap_latency_ms", ms).apply()
+        }
     }
 
     fun parseBootstrapNode(settings: AppSettings): ProxyNode? {
