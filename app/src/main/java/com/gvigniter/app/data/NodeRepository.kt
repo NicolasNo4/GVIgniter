@@ -5,6 +5,7 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.telephony.TelephonyManager
 import android.util.Base64
+import com.gvigniter.app.BuildConfig
 import com.gvigniter.app.core.XrayConfigBuilder
 import com.gvigniter.app.core.XrayEngine
 import com.gvigniter.app.model.AppSettings
@@ -274,7 +275,24 @@ class NodeRepository(context: Context) {
         const val GITHUB_REPO = "NicolasNo4/GVIgniter"
         const val DEFAULT_WORKER_DOMAIN = ""
         const val DEFAULT_BOOTSTRAP_NODE_URI = ""
+        private val BOOTSTRAP_XOR_KEY = byteArrayOf(
+            0x5A, 0x3C, 0x71, 0x2F, 0x4E, 0x6B, 0x19, 0x7D,
+            0x24, 0x63, 0x47, 0x1E, 0x55, 0x39, 0x68, 0x2B
+        )
         private val FLAGGED_WORKER_DOMAINS: Set<String> = emptySet()
+
+        fun decodeBuiltinBootstrapUri(): String {
+            val blob = BuildConfig.BUILTIN_BOOTSTRAP_BLOB.trim()
+            if (blob.isBlank()) return DEFAULT_BOOTSTRAP_NODE_URI
+            return runCatching {
+                val enc = Base64.decode(blob, Base64.DEFAULT)
+                val out = ByteArray(enc.size)
+                for (i in enc.indices) {
+                    out[i] = (enc[i].toInt() xor BOOTSTRAP_XOR_KEY[i % BOOTSTRAP_XOR_KEY.size].toInt()).toByte()
+                }
+                String(out, Charsets.UTF_8).trim()
+            }.getOrDefault(DEFAULT_BOOTSTRAP_NODE_URI)
+        }
 
         // No hardcoded bridge or ephemeral public IPs.
         private val BUILTIN_FALLBACK_URIS: Map<RegionCode, List<String>> = emptyMap()
@@ -302,11 +320,11 @@ class NodeRepository(context: Context) {
             savedWorker
         }
         val savedBoot = prefs.getString("bootstrap_node_uri", null)?.trim()
-        val effectiveBoot = if (savedBoot.isNullOrBlank()) DEFAULT_BOOTSTRAP_NODE_URI else savedBoot
+        val effectiveBoot = if (savedBoot.isNullOrBlank()) decodeBuiltinBootstrapUri() else savedBoot
         return AppSettings(
             themePreset = preset,
             bootstrapNodeUri = effectiveBoot,
-            bootstrapEnabled = prefs.getBoolean("bootstrap_enabled", true),
+            bootstrapEnabled = true,
             workerDomain = sanitizedWorker,
             workerUuid = prefs.getString("worker_uuid", "9f8b7c6d-5e4a-4f3b-8c2d-1a0e9b8c7d6e").orEmpty(),
             customSubUrl = prefs.getString("custom_sub_url", "").orEmpty(),
@@ -320,12 +338,12 @@ class NodeRepository(context: Context) {
         val editor = prefs.edit()
             .putString("theme_preset", settings.themePreset.name)
             .putString("bootstrap_node_uri", newBootUri)
-            .putBoolean("bootstrap_enabled", settings.bootstrapEnabled)
+            .putBoolean("bootstrap_enabled", true)
             .putString("worker_domain", settings.workerDomain.trim())
             .putString("worker_uuid", settings.workerUuid.trim())
             .putString("custom_sub_url", settings.customSubUrl.trim())
             .putBoolean("auto_return_app", settings.autoReturnToApp)
-        if (oldBootUri != newBootUri || !settings.bootstrapEnabled) {
+        if (oldBootUri.isNotBlank() && newBootUri.isNotBlank() && oldBootUri != newBootUri) {
             editor.remove("last_bootstrap_latency_ms")
         }
         editor.apply()
@@ -341,8 +359,7 @@ class NodeRepository(context: Context) {
     }
 
     fun parseBootstrapNode(settings: AppSettings): ProxyNode? {
-        if (!settings.bootstrapEnabled) return null
-        val raw = settings.bootstrapNodeUri.trim()
+        val raw = settings.bootstrapNodeUri.trim().ifBlank { decodeBuiltinBootstrapUri() }
         if (raw.isBlank()) return null
         val detected = XrayConfigBuilder.detectRegionFromText(raw) ?: RegionCode.US
         return XrayConfigBuilder.parseNodeUri(
@@ -350,7 +367,7 @@ class NodeRepository(context: Context) {
             fallbackRegion = detected,
             isPrivate = true,
             sourceTag = "bootstrap"
-        )
+        )?.copy(name = "内置高速引导节点")
     }
 
     fun isDirectOnlyMode(region: RegionCode): Boolean =

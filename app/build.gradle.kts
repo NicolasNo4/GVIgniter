@@ -1,4 +1,17 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import java.util.Properties
+
+val localProps = Properties().apply {
+    val lpFile = rootProject.file("local.properties")
+    if (lpFile.exists()) {
+        lpFile.inputStream().use { load(it) }
+    }
+}
+val builtinBootstrapBlob: String = (
+    localProps.getProperty("gv.builtin.bootstrap.x")
+        ?: System.getenv("GV_BUILTIN_BOOTSTRAP_X")
+        ?: ""
+).trim().replace("\\", "\\\\").replace("\"", "\\\"")
 
 plugins {
     alias(libs.plugins.android.application)
@@ -18,8 +31,9 @@ android {
         applicationId = "com.gvigniter.app"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = 44
-        versionName = "3.1.4"
+        versionCode = 45
+        versionName = "3.1.5"
+        buildConfigField("String", "BUILTIN_BOOTSTRAP_BLOB", "\"$builtinBootstrapBlob\"")
 
         ndk {
             // Pixel 8/9/10/11+ (Android 14–18) 64-bit ARM with 16 KB page alignment

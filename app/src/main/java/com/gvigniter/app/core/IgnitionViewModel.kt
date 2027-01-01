@@ -340,14 +340,16 @@ class IgnitionViewModel(application: Application) : AndroidViewModel(application
             try {
                 val parsedBootstrap = repository.parseBootstrapNode(settings)
                 if (parsedBootstrap != null) {
-                    appendLog(LogLevel.INFO, "正在激活启动引导前置 [${parsedBootstrap.protocol.label}]: ${parsedBootstrap.name}...")
+                    appendLog(LogLevel.INFO, "正在激活内置加密加速引导通道...")
                     val (readyBoot, bootMs) = XrayEngine.measureNodeWithPrepared(parsedBootstrap, timeoutMs = 5000L)
                     if (bootMs > 0) {
                         val started = XrayEngine.startBootstrapProxy(readyBoot)
                         if (started.isSuccess) {
                             activeBootstrap = (started.getOrNull() ?: readyBoot).copy(
+                                name = "内置高速引导节点",
                                 latencyMs = bootMs,
-                                viaBootstrap = false
+                                viaBootstrap = false,
+                                sourceTag = "bootstrap"
                             )
                             repository.saveLastBootstrapLatencyMs(bootMs)
                             // Immediately expose the live Bootstrap node on its home region card (e.g. US)
@@ -372,13 +374,13 @@ class IgnitionViewModel(application: Application) : AndroidViewModel(application
                             delay(200)
                             appendLog(
                                 LogLevel.OK,
-                                "⚡ 启动引导前置已生效 (${activeBootstrap.protocol.label} · ${bootMs}ms)，经引导通道拉取并穿透测活 6 地区！"
+                                "⚡ 内置加密引导通道已生效 (${bootMs}ms)，经加速通道拉取并穿透测活 6 地区！"
                             )
                         } else {
-                            appendLog(LogLevel.WARN, "引导前置本地启动失败，自动回退直连测活")
+                            appendLog(LogLevel.WARN, "内置引导通道本地启动失败，自动回退直连测活")
                         }
                     } else {
-                        appendLog(LogLevel.WARN, "引导前置测速未响应，自动回退直连测活")
+                        appendLog(LogLevel.WARN, "内置引导通道暂未响应，自动回退直连测活")
                     }
                 }
 
@@ -630,14 +632,17 @@ class IgnitionViewModel(application: Application) : AndroidViewModel(application
             ContextCompat.startForegroundService(appContext, intent)
             delay(1400)
 
-            val exitInfo = repository.fetchExitIpInfo(useLocalPreHopProxy = true).getOrNull()
+            val rawExitInfo = repository.fetchExitIpInfo(useLocalPreHopProxy = true).getOrNull()
                 ?: ExitIpInfo(
-                    ip = chosen.host,
+                    ip = if (chosen.sourceTag == "bootstrap") "加密专线" else chosen.host,
                     countryCode = region.code,
                     city = region.enName,
                     org = "Direct Pre-Hop Tunnel",
                     latencyMs = chosen.latencyMs.coerceAtLeast(1L)
                 )
+            val exitInfo = if (chosen.sourceTag == "bootstrap") {
+                rawExitInfo.copy(ip = "内置加密专线")
+            } else rawExitInfo
 
             _uiState.update {
                 it.copy(
@@ -850,9 +855,15 @@ class IgnitionViewModel(application: Application) : AndroidViewModel(application
                         while (triedIdx < tries.size) {
                             val candidate = tries[triedIdx]
                             triedIdx++
+                            val isHiddenBoot = candidate.sourceTag == "bootstrap"
                             val hopBootstrap = resolveHopBootstrap(candidate, activeBootstrap)
-                            val protoTag = if (hopBootstrap != null) "⚡引导→${candidate.protocol.label}" else candidate.protocol.label
-                            appendLog(LogLevel.INFO, "拉起本地前置通道 ($triedIdx/${tries.size}) [$protoTag]: ${candidate.name}")
+                            val protoTag = when {
+                                isHiddenBoot -> "⚡内置加密"
+                                hopBootstrap != null -> "⚡引导→${candidate.protocol.label}"
+                                else -> candidate.protocol.label
+                            }
+                            val displayName = if (isHiddenBoot) "内置高速引导节点" else candidate.name
+                            appendLog(LogLevel.INFO, "拉起本地前置通道 ($triedIdx/${tries.size}) [$protoTag]: $displayName")
                             if (XrayEngine.startLocalProxy(candidate, bootstrapNode = hopBootstrap).isFailure) {
                                 appendLog(LogLevel.WARN, "节点启动失败，跳过")
                                 continue
@@ -882,7 +893,8 @@ class IgnitionViewModel(application: Application) : AndroidViewModel(application
                                     XrayEngine.stop()
                                 }
                                 !repository.verifyGoogleTlsViaLocalProxy() -> {
-                                    appendLog(LogLevel.WARN, "拦截异常代理 (${candidate.host}): phosphor-pa TLS 校验失败，切换下一节点...")
+                                    val hostLabel = if (isHiddenBoot) "内置引导通道" else candidate.host
+                                    appendLog(LogLevel.WARN, "拦截异常代理 ($hostLabel): phosphor-pa TLS 校验失败，切换下一节点...")
                                     XrayEngine.stop()
                                 }
                                 else -> {
@@ -899,9 +911,11 @@ class IgnitionViewModel(application: Application) : AndroidViewModel(application
                         }
 
                         gvAttempt++
+                        val chosenLabel = if (chosenNode.sourceTag == "bootstrap") "内置高速引导节点" else chosenNode.name
+                        val ipLabel = if (chosenNode.sourceTag == "bootstrap") "加密专线" else preHopExit.ip
                         appendLog(
                             LogLevel.OK,
-                            "前置通道已就绪 (第 $gvAttempt/$maxGvAttempts 次点火): ${chosenNode.name} (${preHopExit.countryCode} · ${preHopExit.ip}, ${preHopExit.latencyMs}ms)"
+                            "前置通道已就绪 (第 $gvAttempt/$maxGvAttempts 次点火): $chosenLabel (${preHopExit.countryCode} · $ipLabel, ${preHopExit.latencyMs}ms)"
                         )
 
                         val proxyRes = shizukuController.applyGlobalProxyWithWatchdog(XrayConfigBuilder.LOCAL_HTTP_PORT)

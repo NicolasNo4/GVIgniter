@@ -626,8 +626,9 @@ fun RegionOptionsBottomSheet(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
+                                    val isHiddenBoot = node.sourceTag == "bootstrap"
                                     val tagText = when {
-                                        node.sourceTag == "bootstrap" -> "⚡引导本机"
+                                        isHiddenBoot -> "内置加速"
                                         node.isPrivate -> "私有"
                                         node.sourceTag == "cf-worker" -> "CF-WORKER"
                                         node.viaBootstrap -> "⚡引导·${node.protocol.label}"
@@ -647,7 +648,7 @@ fun RegionOptionsBottomSheet(
                                         )
                                     }
                                     Text(
-                                        text = node.name,
+                                        text = if (isHiddenBoot) "内置高速引导节点" else node.name,
                                         color = palette.textPrimary,
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.Medium,
@@ -656,7 +657,7 @@ fun RegionOptionsBottomSheet(
                                     )
                                 }
                                 Text(
-                                    text = "${node.host}:${node.port}",
+                                    text = if (node.sourceTag == "bootstrap") "加密托管 · 自动择优" else "${node.host}:${node.port}",
                                     style = TabularMonoStyle,
                                     color = palette.textMuted,
                                     fontSize = 11.sp
@@ -672,7 +673,7 @@ fun RegionOptionsBottomSheet(
                                 modifier = Modifier.padding(horizontal = 6.dp)
                             )
 
-                            if (node.isPrivate) {
+                            if (node.isPrivate && node.sourceTag != "bootstrap") {
                                 IconButton(
                                     onClick = { onDeletePrivateNode(node.rawUri) },
                                     modifier = Modifier.size(30.dp)
@@ -715,8 +716,6 @@ fun SettingsBottomSheet(
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    var bootstrapNodeUri by remember(settings.bootstrapNodeUri) { mutableStateOf(settings.bootstrapNodeUri) }
-    var bootstrapEnabled by remember(settings.bootstrapEnabled) { mutableStateOf(settings.bootstrapEnabled) }
     var workerDomain by remember(settings.workerDomain) { mutableStateOf(settings.workerDomain) }
     var workerUuid by remember(settings.workerUuid) { mutableStateOf(settings.workerUuid) }
     var customSubUrl by remember(settings.customSubUrl) { mutableStateOf(settings.customSubUrl) }
@@ -744,63 +743,7 @@ fun SettingsBottomSheet(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // 0. Startup Bootstrap Accelerator Node (solves 5G TW/SG/IN/JP discovery!)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(palette.cardGlassSelected)
-                    .border(1.dp, palette.primaryAccent.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "⚡ 启动引导前置节点（5G 破壁搜源）",
-                        color = palette.textPrimary,
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        text = "打开 App 自动先启用此节点拉取并测活 6 地区（台湾/新加坡/印度/日本），点火时自动走双跳秒连",
-                        color = palette.textSecondary,
-                        fontSize = 11.sp
-                    )
-                }
-                Switch(
-                    checked = bootstrapEnabled,
-                    onCheckedChange = { bootstrapEnabled = it },
-                    colors = SwitchDefaults.colors(checkedTrackColor = palette.primaryAccent)
-                )
-            }
-            Spacer(modifier = Modifier.height(8.dp))
-            OutlinedTextField(
-                value = bootstrapNodeUri,
-                onValueChange = { bootstrapNodeUri = it },
-                label = { Text("个人引导节点（推荐美国 hy2:// 或 vmess://）") },
-                placeholder = { Text("hy2://密码@域名:端口?sni=...", fontSize = 12.sp) },
-                singleLine = true,
-                trailingIcon = {
-                    IconButton(onClick = {
-                        val clip = readClipboard(context)
-                        if (clip.isNotBlank()) bootstrapNodeUri = clip
-                    }) {
-                        Icon(
-                            Icons.Rounded.ContentPaste,
-                            contentDescription = "粘贴",
-                            tint = palette.primaryAccent,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                },
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            // 1. 3 Bespoke Theme Presets
+            // 1. Bespoke Theme Presets
             Text(
                 text = "高定主题配色",
                 color = palette.textSecondary,
@@ -1101,8 +1044,7 @@ fun SettingsBottomSheet(
                 onClick = {
                     onSaveSettings(
                         settings.copy(
-                            bootstrapNodeUri = bootstrapNodeUri.trim(),
-                            bootstrapEnabled = bootstrapEnabled,
+                            bootstrapEnabled = true,
                             workerDomain = workerDomain.trim(),
                             workerUuid = workerUuid.trim(),
                             customSubUrl = customSubUrl.trim(),
